@@ -1,0 +1,74 @@
+name: Compilation Duduck
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    name: Tests du cœur DSP (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler et lancer les tests
+        run: |
+          cmake -B build-tests -DTRIDUCK_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-tests
+          mkdir -p renders
+          ./build-tests/triduck_tests renders
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Duduck-rendus-audio
+          path: renders/*.wav
+
+  macos:
+    name: Plugin Mac (VST3 + AU, universel)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configurer (Apple Silicon + Intel)
+        run: >
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DTRIDUCK_BUILD_TESTS=OFF
+          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+      - name: Compiler
+        run: cmake --build build --config Release --target Duduck_VST3 Duduck_AU -j 3
+      - name: Signature ad hoc (non notarisée)
+        run: |
+          codesign --force --deep --sign - build/Duduck_artefacts/Release/VST3/Duduck.vst3
+          codesign --force --deep --sign - build/Duduck_artefacts/Release/AU/Duduck.component
+      - name: Valider l'AU avec auval
+        continue-on-error: true
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/Duduck_artefacts/Release/AU/Duduck.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aufx Dduk Dudk
+      - name: Empaqueter
+        run: |
+          cd build/Duduck_artefacts/Release
+          ditto -c -k --keepParent VST3/Duduck.vst3 "$GITHUB_WORKSPACE/Duduck-mac-VST3.zip"
+          ditto -c -k --keepParent AU/Duduck.component "$GITHUB_WORKSPACE/Duduck-mac-AU.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Duduck-mac
+          path: |
+            Duduck-mac-VST3.zip
+            Duduck-mac-AU.zip
+
+  windows:
+    name: Plugin Windows (VST3)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configurer
+        run: cmake -B build -A x64 -DTRIDUCK_BUILD_TESTS=OFF
+      - name: Compiler
+        run: cmake --build build --config Release --target Duduck_VST3
+      - name: Empaqueter
+        shell: pwsh
+        run: Compress-Archive -Path build/Duduck_artefacts/Release/VST3/Duduck.vst3 -DestinationPath Duduck-windows-VST3.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Duduck-windows
+          path: Duduck-windows-VST3.zip
